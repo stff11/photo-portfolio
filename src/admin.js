@@ -86,24 +86,52 @@ export const readExif = async (file) => {
   return result;
 };
 
+// Tags are case-insensitive: "flower", "Flower" and " FLOWER " are the same tag.
+// New tags are stored with a capital first letter.
+const normalizeTagName = (name) => {
+  const n = name.trim();
+  return n.charAt(0).toUpperCase() + n.slice(1);
+};
+
 // Resolve a comma-separated tag string to tag ids with a constant number of requests,
-// regardless of how many tags there are (was: 2-3 requests per tag, sequentially).
+// matching existing tags ignoring case (was: 2-3 sequential requests per tag, case-sensitive).
 const resolveTagIds = async (tagString) => {
-  const names = [...new Set(tagString.split(',').map((t) => t.trim()).filter(Boolean))];
-  if (names.length === 0) return [];
+  const wanted = new Map(); // lower-case key -> display name
+  tagString
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .forEach((t) => {
+      if (!wanted.has(t.toLowerCase())) wanted.set(t.toLowerCase(), normalizeTagName(t));
+    });
+  if (wanted.size === 0) return [];
 
-  // Insert any missing tags; ignoreDuplicates makes this safe when uploads run in parallel.
-  const { error: upsertError } = await supabase
-    .from('tags')
-    .upsert(
-      names.map((name) => ({ name })),
-      { onConflict: 'name', ignoreDuplicates: true }
-    );
-  if (upsertError) throw upsertError;
+  const loadTags = async () => {
+    const { data, error } = await supabase.from('tags').select('id,name');
+    if (error) throw error;
+    return data;
+  };
 
-  const { data, error } = await supabase.from('tags').select('id').in('name', names);
-  if (error) throw error;
-  return data.map((t) => t.id);
+  let existing = await loadTags();
+  const have = new Set(existing.map((t) => t.name.trim().toLowerCase()));
+  const missing = [...wanted].filter(([key]) => !have.has(key)).map(([, name]) => ({ name }));
+
+  if (missing.length > 0) {
+    // ignoreDuplicates keeps this safe if two uploads create the same tag at the same moment
+    const { error } = await supabase
+      .from('tags')
+      .upsert(missing, { onConflict: 'name', ignoreDuplicates: true });
+    if (error && error.code !== '23505') throw error;
+    existing = await loadTags();
+  }
+
+  // If legacy duplicates still exist in the DB, use one id per name.
+  const ids = new Map();
+  existing.forEach((t) => {
+    const key = t.name.trim().toLowerCase();
+    if (wanted.has(key) && !ids.has(key)) ids.set(key, t.id);
+  });
+  return [...ids.values()];
 };
 
 const linkTags = async (photoId, tagString) => {

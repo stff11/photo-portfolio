@@ -21,7 +21,14 @@ const CACHE_KEY = 'photos-cache-v1';
 // Normalise a raw row: flatten tags and precompute everything sorting/filtering needs,
 // so none of it has to be recomputed on every render.
 const processPhoto = (photo) => {
-  const tags = photo.photo_tags?.map((pt) => pt.tags).filter(Boolean) || [];
+  // Tags that differ only by case/whitespace ("Flower" / "flower") are merged into one.
+  // The lower-cased name doubles as the id; display code capitalises it.
+  const byKey = new Map();
+  for (const pt of photo.photo_tags || []) {
+    const key = pt.tags?.name?.trim().toLowerCase();
+    if (key && !byKey.has(key)) byKey.set(key, { id: key, name: key });
+  }
+  const tags = [...byKey.values()];
   const added = new Date(photo.created_at).getTime();
   return {
     ...photo,

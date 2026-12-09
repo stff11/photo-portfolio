@@ -327,7 +327,7 @@ const PhotoPortfolio = () => {
   };
 
   const handleEditClick = useCallback((photo) => {
-    setEditingPhoto({ ...photo, tags: photo.tags.map((t) => t.name).join(', ') });
+    setEditingPhoto({ ...photo, tags: photo.tags.map((t) => capitalize(t.name)).join(', ') });
   }, []);
 
   const handleDelete = useCallback(
